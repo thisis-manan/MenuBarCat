@@ -95,3 +95,7 @@ build/MenuBarCat.app/Contents/MacOS/MenuBarCat --self-check
 ```
 
 </details>
+
+## License
+
+[MIT](LICENSE)
