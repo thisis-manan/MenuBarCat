@@ -178,6 +178,7 @@ func renderArt(to dir: String) -> Never {
                 ctx.draw(Sprites.image(pose, breed), in: CGRect(x: i * cell + k, y: 2 * k, width: 30 * k, height: 20 * k))
             }
         }
+        try renderChase(to: URL(fileURLWithPath: dir).appendingPathComponent("chase.gif"))
         try renderDemo(to: URL(fileURLWithPath: dir).appendingPathComponent("demo.gif"))
         exit(0)
     } catch {
@@ -186,10 +187,51 @@ func renderArt(to dir: String) -> Never {
     }
 }
 
-/// A real stretch of cat life on a short, empty menu bar, ending in bed.
+/// One frame of an empty menu bar, drawn the way `CatController` lays things out.
+private struct DemoBar {
+    static let width = 420.0, height = 33.0, px = 2.0, scale = 1.5, fps = 20.0
+    static let pointer = ["K......", "KK.....", "KXK....", "KXXK...", "KXXXK..", "KXXXXK.",
+                          "KXXXXXK", "KXXXKKK", "KXKXXK.", "KK.KXK.", "....KK."]
+    let ctx: CGContext
+    let k = DemoBar.scale * DemoBar.px, ground = DemoBar.px
+
+    init() {
+        ctx = CGContext(data: nil, width: Int(Self.width * Self.px), height: Int(Self.height * Self.px), bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.interpolationQuality = .none
+        ctx.setFillColor(red: 0.16, green: 0.17, blue: 0.21, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+    }
+
+    func draw(_ grid: [String], _ x: Double, _ y: Double, _ k: Double) {
+        ctx.draw(Sprites.image(grid: grid), in: CGRect(x: x.rounded(), y: y.rounded(), width: Double(grid[0].count) * k, height: Double(grid.count) * k))
+    }
+
+    func draw(_ brain: CatBrain, _ breed: Breed) {
+        ctx.saveGState()
+        ctx.translateBy(x: (brain.x * Self.px).rounded(), y: ground + (brain.inBed ? 3 * k : (brain.altitude * 3 * Self.px).rounded()))
+        ctx.scaleBy(x: brain.facing, y: 1)
+        ctx.draw(Sprites.image(brain.pose, breed), in: CGRect(x: -15 * k, y: 0, width: 30 * k, height: 20 * k))
+        ctx.restoreGState()
+    }
+
+    static func write(_ frames: [CGImage], to url: URL) throws {
+        guard let out = CGImageDestinationCreateWithURL(url as CFURL, "com.compuserve.gif" as CFString, frames.count, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationSetProperties(out, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for f in frames {
+            CGImageDestinationAddImage(out, f, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1 / fps]] as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(out) else { throw CocoaError(.fileWriteUnknown) }
+        print("\(url.lastPathComponent): \(frames.count) frames")
+    }
+}
+
+/// A real stretch of cat life, ending in bed.
 private func renderDemo(to url: URL) throws {
-    let width = 420.0, height = 33.0, px = 2.0, scale = 1.5, bedX = 350.0, fps = 20.0, act = 9.0
-    let track = Track(width: width, notch: nil, scale: scale)
+    let bedX = 350.0, fps = DemoBar.fps, px = DemoBar.px, act = 9.0
+    let track = Track(width: DemoBar.width, notch: nil, scale: DemoBar.scale)
 
     // Look for a life that starts on the left and shows some variety before bedtime.
     func newBrain(_ seed: UInt64) -> CatBrain { var b = CatBrain(track: track, seed: seed); b.setBed(bedX); return b }
@@ -207,35 +249,57 @@ private func renderDemo(to url: URL) throws {
         time += 1 / fps
         if brain.inBed { asleep += 1 / fps }
 
-        let ctx = CGContext(data: nil, width: Int(width * px), height: Int(height * px), bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.interpolationQuality = .none
-        ctx.setFillColor(red: 0.16, green: 0.17, blue: 0.21, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: width * px, height: height * px))
-        let k = scale * px, bedLeft = bedX * px - 16 * k, ground = px
-        func draw(_ grid: [String], _ x: Double, _ y: Double, _ k: Double) {
-            ctx.draw(Sprites.image(grid: grid), in: CGRect(x: x, y: y, width: Double(grid[0].count) * k, height: Double(grid.count) * k))
-        }
-        draw(Sprites.bed, bedLeft, ground, k)
-        ctx.saveGState()
-        ctx.translateBy(x: (brain.x * px).rounded(), y: ground + (brain.inBed ? 3 * k : 0))
-        ctx.scaleBy(x: brain.facing, y: 1)
-        ctx.draw(Sprites.image(brain.pose, .orange), in: CGRect(x: -15 * k, y: 0, width: 30 * k, height: 20 * k))
-        ctx.restoreGState()
+        let bar = DemoBar(), bedLeft = bedX * px - 16 * bar.k
+        bar.draw(Sprites.bed, bedLeft, bar.ground, bar.k)
+        bar.draw(brain, .orange)
         if brain.inBed {
-            draw(Sprites.bedFront, bedLeft, ground, k)
+            bar.draw(Sprites.bedFront, bedLeft, bar.ground, bar.k)
             let t = asleep.truncatingRemainder(dividingBy: 2) / 2
-            if t < 0.85 { draw(Sprites.zed, (bedX * px + 20 * k + 10 * t).rounded(), (30 + 26 * t).rounded(), px) }
+            if t < 0.85 { bar.draw(Sprites.zed, bedX * px + 20 * bar.k + 10 * t, 30 + 26 * t, px) }
         }
-        frames.append(ctx.makeImage()!)
+        frames.append(bar.ctx.makeImage()!)
     }
-    guard let out = CGImageDestinationCreateWithURL(url as CFURL, "com.compuserve.gif" as CFString, frames.count, nil) else {
-        throw CocoaError(.fileWriteUnknown)
+    try DemoBar.write(frames, to: url)
+}
+
+/// The cat stalks and pounces at a wiggling pointer, then gets petted.
+private func renderChase(to url: URL) throws {
+    let fps = DemoBar.fps, px = DemoBar.px
+    let track = Track(width: DemoBar.width, notch: nil, scale: DemoBar.scale)
+
+    /// Plays one life; returns its moments from just before the chase, or nil if there wasn't a good one.
+    func play(_ seed: UInt64) -> [(brain: CatBrain, pointer: Double, petted: Double)]? {
+        var b = CatBrain(track: track, seed: seed), moments: [(brain: CatBrain, pointer: Double, petted: Double)] = []
+        guard b.x < 90 else { return nil }
+        var pointer = 235.0, started: Int?, stalked = false, landed = -1.0, petted = -1.0, pounced = false
+        for i in 0..<Int(25 * fps) {
+            let t = Double(i) / fps
+            if landed < 0 { pointer = 235 + 22 * sin(t * 3.1) + 7 * sin(t * 7.3) } else { pointer += (b.x - pointer) * 0.14 }
+            b.update(dt: 1 / fps, cursor: pointer)
+            if b.state == .stalk { stalked = true }
+            if started == nil, b.state == .stalk { started = i }
+            if b.state == .pounce { pounced = true }
+            if pounced, landed < 0, b.state != .pounce { landed = t }
+            if landed >= 0, petted < 0, t - landed > 1.2 { guard b.pet() else { return nil }; petted = 0 }
+            if petted >= 0 { petted += 1 / fps }
+            moments.append((b, pointer, petted))
+            if petted > 2.2 {
+                guard stalked, let s = started, s > Int(2 * fps) else { return nil }
+                return Array(moments[(s - Int(1.5 * fps))...])
+            }
+        }
+        return nil
     }
-    CGImageDestinationSetProperties(out, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-    for f in frames {
-        CGImageDestinationAddImage(out, f, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1 / fps]] as CFDictionary)
+    guard let moments = (1...5000 as ClosedRange<UInt64>).lazy.compactMap(play).first else { throw CocoaError(.fileWriteUnknown) }
+    let frames = moments.map { m in
+        let bar = DemoBar()
+        bar.draw(m.brain, .grey)
+        for (i, side) in [14.0, -14, 20].enumerated() {
+            let t = (m.petted - Double(i) * 0.3) / 1.2
+            if m.petted >= 0, t > 0, t < 0.95 { bar.draw(Sprites.heart, (m.brain.x + side * DemoBar.scale) * px - 7, 26 + 24 * t, px) }
+        }
+        bar.draw(DemoBar.pointer, m.pointer * px, 12, px)
+        return bar.ctx.makeImage()!
     }
-    guard CGImageDestinationFinalize(out) else { throw CocoaError(.fileWriteUnknown) }
-    print("demo: \(frames.count) frames, seed \(seed)")
+    try DemoBar.write(frames, to: url)
 }
