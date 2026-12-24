@@ -141,7 +141,7 @@ func renderSprites(to dir: String) -> Never {
     }
 }
 
-/// `--render-art <dir>`: writes AppIcon.iconset and the README's picture of every cat.
+/// `--render-art <dir>`: writes AppIcon.iconset and the README's pictures.
 func renderArt(to dir: String) -> Never {
     func png(_ w: Int, _ h: Int, _ name: String, _ draw: (CGContext) -> Void) throws {
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -178,9 +178,64 @@ func renderArt(to dir: String) -> Never {
                 ctx.draw(Sprites.image(pose, breed), in: CGRect(x: i * cell + k, y: 2 * k, width: 30 * k, height: 20 * k))
             }
         }
+        try renderDemo(to: URL(fileURLWithPath: dir).appendingPathComponent("demo.gif"))
         exit(0)
     } catch {
         print("Could not write art: \(error.localizedDescription)")
         exit(1)
     }
+}
+
+/// A real stretch of cat life on a short, empty menu bar, ending in bed.
+private func renderDemo(to url: URL) throws {
+    let width = 420.0, height = 33.0, px = 2.0, scale = 1.5, bedX = 350.0, fps = 20.0, act = 9.0
+    let track = Track(width: width, notch: nil, scale: scale)
+
+    // Look for a life that starts on the left and shows some variety before bedtime.
+    func newBrain(_ seed: UInt64) -> CatBrain { var b = CatBrain(track: track, seed: seed); b.setBed(bedX); return b }
+    let seed = (1...5000 as ClosedRange<UInt64>).first { seed in
+        var b = newBrain(seed), seen: Set<CatBrain.State> = []
+        guard b.x < 110 else { return false }
+        for _ in 0..<Int(act * fps) { b.update(dt: 1 / fps, cursor: nil); seen.insert(b.state) }
+        return seen.contains(.walk) && (seen.contains(.groom) || seen.contains(.stretch)) && b.x < 230 && !b.headingToBed
+    } ?? 1
+
+    var brain = newBrain(seed), frames: [CGImage] = [], asleep = 0.0, time = 0.0
+    while asleep < 4, time < 30 {
+        if abs(time - act) < 0.5 / fps { brain.goToBed() }
+        brain.update(dt: 1 / fps, cursor: nil)
+        time += 1 / fps
+        if brain.inBed { asleep += 1 / fps }
+
+        let ctx = CGContext(data: nil, width: Int(width * px), height: Int(height * px), bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.interpolationQuality = .none
+        ctx.setFillColor(red: 0.16, green: 0.17, blue: 0.21, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: width * px, height: height * px))
+        let k = scale * px, bedLeft = bedX * px - 16 * k, ground = px
+        func draw(_ grid: [String], _ x: Double, _ y: Double, _ k: Double) {
+            ctx.draw(Sprites.image(grid: grid), in: CGRect(x: x, y: y, width: Double(grid[0].count) * k, height: Double(grid.count) * k))
+        }
+        draw(Sprites.bed, bedLeft, ground, k)
+        ctx.saveGState()
+        ctx.translateBy(x: (brain.x * px).rounded(), y: ground + (brain.inBed ? 3 * k : 0))
+        ctx.scaleBy(x: brain.facing, y: 1)
+        ctx.draw(Sprites.image(brain.pose, .orange), in: CGRect(x: -15 * k, y: 0, width: 30 * k, height: 20 * k))
+        ctx.restoreGState()
+        if brain.inBed {
+            draw(Sprites.bedFront, bedLeft, ground, k)
+            let t = asleep.truncatingRemainder(dividingBy: 2) / 2
+            if t < 0.85 { draw(Sprites.zed, (bedX * px + 20 * k + 10 * t).rounded(), (30 + 26 * t).rounded(), px) }
+        }
+        frames.append(ctx.makeImage()!)
+    }
+    guard let out = CGImageDestinationCreateWithURL(url as CFURL, "com.compuserve.gif" as CFString, frames.count, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    CGImageDestinationSetProperties(out, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+    for f in frames {
+        CGImageDestinationAddImage(out, f, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1 / fps]] as CFDictionary)
+    }
+    guard CGImageDestinationFinalize(out) else { throw CocoaError(.fileWriteUnknown) }
+    print("demo: \(frames.count) frames, seed \(seed)")
 }
