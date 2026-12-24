@@ -10,7 +10,9 @@
 
 ### [⬇ Download for Mac](https://github.com/thisis-manan/MenuBarCat/releases/latest/download/MenuBarCat.zip)
 
-Free and open source · macOS 14 or later · [How to install](#install)
+Free and open source · macOS 14 or later · Apple silicon and Intel
+
+**macOS will block it the first time.** [Here's how to allow it](#3-allow-it-in-privacy--security)
 
 </div>
 
@@ -30,14 +32,51 @@ Free and open source · macOS 14 or later · [How to install](#install)
 
 ## Install
 
-1. [Download the zip](https://github.com/thisis-manan/MenuBarCat/releases/latest/download/MenuBarCat.zip) and open it.
-2. Drag **MenuBarCat** into your **Applications** folder and open it.
-3. The first time, macOS will block it. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+You need a Mac with **macOS 14 or later**. To check, open the Apple menu and choose **About This Mac**.
+
+### 1. Put it in Applications
+
+1. **[Download MenuBarCat.zip](https://github.com/thisis-manan/MenuBarCat/releases/latest/download/MenuBarCat.zip)**.
+2. Open your **Downloads** folder and double-click the zip, unless your browser has already unzipped it.
+3. Drag **MenuBarCat** into your **Applications** folder.
+
+### 2. Try to open it
+
+Double-click **MenuBarCat** in Applications. macOS will say it can't check the app and won't open it. **This is expected.** Click **Done**.
+
+> [!IMPORTANT]
+> Don't click **Move to Trash**, or you'll have to start again.
+
+### 3. Allow it in Privacy & Security
+
+You only need to do this once.
+
+1. Open the Apple menu and choose **System Settings**.
+2. Click **Privacy & Security** in the sidebar.
+3. Scroll down to **Security**. You'll see a message that MenuBarCat was blocked.
+4. Click **Open Anyway**.
+5. Confirm that you want to open it. Your Mac may ask for your password or Touch ID.
+
+> [!TIP]
+> No **Open Anyway** button? It only appears after you've tried to open the app. Repeat step 2, then look again.
+
+### 4. Say hello
+
+No window opens, and nothing appears in the Dock. **Look up at your menu bar**: there's a small teal bed, just left of the notch if your Mac has one, and a cat somewhere nearby.
+
+1. **Click the cat** to pet it.
+2. **Click the bed** and pick your favourite under **Cat Color**.
+3. **Drag the bed** wherever you like along the menu bar.
+4. To see your cat every day, turn on **Launch at Login** in the same menu.
 
 <details>
-<summary>Why does macOS block it?</summary>
+<summary><b>Why does macOS block it, and is it safe?</b></summary>
 
-Apple charges developers a yearly fee to have apps checked and approved ("notarized"). This is a free hobby project, so it hasn't been through that. All the code is here to read, and you can [build it yourself](#build-it-yourself) instead.
+<br>
+
+macOS blocks downloaded apps that haven't been checked by Apple, a process called notarization. It requires a paid yearly developer membership, and this is a free hobby project, so it hasn't been done. The warning doesn't mean that anything harmful was found.
+
+You should still only allow apps you trust. All the code is here to read, the app asks for no special permissions, and it never connects to the internet. If you'd rather not run the download, you can [build it yourself](#build-it-yourself).
 
 </details>
 
@@ -58,14 +97,23 @@ Apple charges developers a yearly fee to have apps checked and approved ("notari
 
 ## Questions
 
+**I opened it and can't see anything.**
+Look for the teal bed in the menu bar of your main display. If an app is hiding the menu bar, the cat is hidden too, so try a normal desktop.
+
 **The cat is sitting on an icon I want to click.**
 It blocks clicks on whatever is directly beneath it. Wait for it to wander off, or choose **Go to Bed**.
 
+**The bed is covering an app's menus.**
+Drag it somewhere clearer. It stays where you leave it.
+
 **Where did my cat go?**
-It may be behind the notch. It also hides whenever the menu bar does, and it only appears on your main display.
+It may be walking behind the notch. If only the bed is there, click it and choose **Show Cat**.
 
 **It vanished in full-screen apps and I can't reach the menu.**
 **Show in Full Screen** is off. Go to a normal desktop and click the bed to turn it back on.
+
+**How do I update it?**
+Choose **Quit Menu Bar Cat**, download the latest zip and replace the app in Applications. Your cat and settings are kept. You may need to allow it in Privacy & Security again.
 
 **How do I uninstall it?**
 Turn off **Launch at Login**, choose **Quit Menu Bar Cat**, then move the app to the Trash.
