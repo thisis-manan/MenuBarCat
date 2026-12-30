@@ -27,12 +27,18 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let cat = CALayer()
     private let bed = CALayer()
     private let bedRim = CALayer()
+    private let prop = CALayer()
+    private var shownProp: Prop.Kind?
     private let menu = NSMenu()
     private var bedFrame = CGRect.zero   // in panel coordinates
     private var bedGrab: (mouse: Double, bed: Double)?   // set while the button is down on the bed
     private var bedDragged = false
     private var lift = 0.0           // eases the cat up into the bed and back down
     private var brain: CatBrain!
+    private let memory = CatMemory()
+    private var nextLifeCheck = 0.0
+    private var wasPluggedIn: Bool?
+    private var screenBounds = CGRect.zero   // the chosen display, in the window server's coordinates
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var nextZed = 0.0
     private var shownPose: Pose?
@@ -43,6 +49,34 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         get { UserDefaults.standard.string(forKey: "breed").flatMap(Breed.init) ?? .orange }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "breed"); shownPose = nil }
     }
+    private var accessory: Accessory {
+        get { UserDefaults.standard.string(forKey: "accessory").flatMap(Accessory.init) ?? .none }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "accessory") }
+    }
+    private var bedColor: BedColor {
+        get { UserDefaults.standard.string(forKey: "bedColor").flatMap(BedColor.init) ?? .teal }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "bedColor"); placeBed() }
+    }
+
+    /// The chosen display, or the main one while that is unplugged. Without separate Spaces only the main one has a menu bar.
+    private var catScreen: NSScreen? {
+        let main = NSScreen.screens.first
+        guard NSScreen.screensHaveSeparateSpaces, let wanted = UserDefaults.standard.string(forKey: "display") else { return main }
+        return NSScreen.screens.first { Self.uuid(of: $0) == wanted } ?? main
+    }
+    private static func id(of screen: NSScreen) -> CGDirectDisplayID {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? CGMainDisplayID()
+    }
+    /// Unlike display ids, this stays the same when a display is unplugged and comes back.
+    private static func uuid(of screen: NSScreen) -> String? {
+        CGDisplayCreateUUIDFromDisplayID(id(of: screen)).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+    }
+    /// Each display remembers its own bed position.
+    private var bedKey: String {
+        guard let s = catScreen, s != NSScreen.screens.first, let id = Self.uuid(of: s) else { return "bedX" }
+        return "bedX.\(id)"
+    }
+
     private enum Size: String, CaseIterable {
         case small, medium, large
         var scale: Double { self == .small ? 1 : self == .medium ? 1.25 : 1.5 }
@@ -105,7 +139,8 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func layoutOnScreen() {
-        guard let screen = NSScreen.screens.first else { return }   // the one with the menu bar
+        guard let screen = catScreen else { return }
+        screenBounds = CGDisplayBounds(Self.id(of: screen))
         let f = screen.frame
         var bar = f.maxY - screen.visibleFrame.maxY
         if bar < 10 { bar = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness) }   // auto-hidden bar
@@ -119,8 +154,13 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0 == .small || (bar >= size.height * $0.scale + 1 && screen.backingScaleFactor >= 2)
         }
         shownPose = nil
+        shownProp = nil
         let track = Track(width: f.width, notch: notch, scale: shownSize.scale)
-        if brain == nil { brain = CatBrain(track: track, seed: .random(in: 0 ... .max)) } else { brain.setTrack(track) }
+        if brain == nil {
+            let past = memory.load()
+            brain = CatBrain(track: track, seed: .random(in: 0 ... .max), energy: past.energy)
+            brain.affection = past.affection
+        } else { brain.setTrack(track) }
         placeBed()
         panel.orderFrontRegardless()
     }
@@ -132,13 +172,12 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Full-screen apps and auto-hide can slide the menu bar away; the cat goes with it.
     private func menuBarIsShowing() -> Bool {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
-              let screen = NSScreen.screens.first else { return true }
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return true }
         return windows.contains { w in
             guard w[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow)),
                   let dict = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: dict) else { return false }
-            return r.minX == 0 && r.minY > -5 && r.minY < 5 && r.width >= screen.frame.width && r.height < 80
+            return r.minX == screenBounds.minX && abs(r.minY - screenBounds.minY) < 5 && r.width >= screenBounds.width && r.height < 80
         }
     }
 
@@ -152,6 +191,9 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.layer?.addSublayer(bed)
         view.layer?.addSublayer(cat)
         view.layer?.addSublayer(bedRim)
+        prop.magnificationFilter = .nearest
+        prop.isHidden = true
+        view.layer?.addSublayer(prop)
         menu.delegate = self
     }
 
@@ -163,14 +205,14 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let bedSize = CGSize(width: bed.bounds.width * track.scale, height: bed.bounds.height * track.scale)
         let half = bedSize.width / 2 + 2
         let usual = track.notch.map { $0.lowerBound - half } ?? track.width * 0.55
-        let wanted = UserDefaults.standard.object(forKey: "bedX") as? Double ?? usual
+        let wanted = UserDefaults.standard.object(forKey: bedKey) as? Double ?? usual
         let x = track.nearestRest(wanted, margin: half).rounded()
         bedFrame = CGRect(origin: CGPoint(x: x - bedSize.width / 2, y: ground), size: bedSize)
         brain.setBed(x)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (layer, grid) in [(bed, Sprites.bed), (bedRim, Sprites.bedFront)] {
-            layer.contents = Sprites.image(grid: grid, detail: detail)
+            layer.contents = Sprites.image(grid: grid, detail: detail, bed: bedColor)
             layer.position = bedFrame.origin
             layer.transform = CATransform3DMakeScale(track.scale, track.scale, 1)
         }
@@ -189,6 +231,10 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             barVisible = menuBarIsShowing()
             panel.alphaValue = barVisible ? 1 : 0
         }
+        if now > nextLifeCheck {
+            nextLifeCheck = now + 60
+            checkOnLife()
+        }
         let mouse = NSEvent.mouseLocation
         let bar = panel.frame
         let near = mouse.y > bar.minY - 45 && mouse.x >= bar.minX && mouse.x <= bar.maxX && mouse.y <= bar.maxY + 1
@@ -205,7 +251,7 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             float(Sprites.zed, seconds: 2.4, drift: 5)
         }
 
-        let fps: Double = !barVisible ? 2 : lift > 0 && !brain.inBed ? 30 : brain.isMoving || near ? 30 : brain.state == .nap ? 6 : 12
+        let fps: Double = !barVisible ? 2 : lift > 0 && !brain.inBed ? 30 : brain.isMoving || near || brain.prop != nil ? 30 : brain.state == .nap ? 6 : 12
         let timer = Timer(timeInterval: 1 / fps, repeats: false) { [weak self] _ in self?.tick() }
         timer.tolerance = 0.1 / fps
         RunLoop.main.add(timer, forMode: .common)   // keeps moving while menus are open
@@ -214,7 +260,8 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func draw() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let pose = brain.pose
+        var pose = brain.pose
+        pose.accessory = accessory
         if pose != shownPose {
             cat.contents = Sprites.image(pose, breed, detail: detail)
             shownPose = pose
@@ -229,7 +276,45 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let half = size.width * brain.track.scale / 2   // snap the edge, not the centre, to device pixels
         cat.position = CGPoint(x: ((brain.x - half) * scale).rounded() / scale + half, y: (y * scale).rounded() / scale)
         cat.transform = CATransform3DMakeScale(brain.facing * brain.track.scale, brain.track.scale, 1)
+        drawProp(scale)
         CATransaction.commit()
+    }
+
+    private func drawProp(_ pixels: Double) {
+        prop.isHidden = hidden || brain.prop == nil
+        guard let p = brain.prop else { shownProp = nil; return }
+        let grid = p.kind == .treat ? Sprites.treat : Sprites.yarn, k = brain.track.scale
+        if shownProp != p.kind {
+            prop.contents = Sprites.image(grid: grid, detail: detail)
+            prop.bounds.size = CGSize(width: grid[0].count, height: grid.count)
+            shownProp = p.kind
+        }
+        let w = Double(grid[0].count) * k, h = Double(grid.count) * k
+        prop.position = CGPoint(x: ((p.x - w / 2) * pixels).rounded() / pixels + w / 2, y: ground + h / 2)
+        // Yarn turns in quarters, which keeps its pixels square.
+        let quarter = p.kind == .yarn ? (p.x / (h * .pi / 4)).rounded(.down) : 0
+        prop.transform = CATransform3DRotate(CATransform3DMakeScale(k, k, 1), -quarter * .pi / 2, 0, 0, 1)
+    }
+
+    /// Once a minute: checking the battery, and saving how the cat is doing.
+    private func checkOnLife() {
+        let battery = Battery.read()
+        brain.liveliness = battery?.isLow == true ? Battery.lowLiveliness : 1
+        if battery?.pluggedIn == true, wasPluggedIn == false { brain.perkUp() }
+        wasPluggedIn = battery?.pluggedIn
+        saveLife()
+    }
+
+    private func saveLife() { memory.save(energy: brain.energy, affection: brain.affection) }
+    func applicationWillTerminate(_ notification: Notification) { saveLife() }
+
+    private var mood: String {
+        switch brain.state {
+        case .nap: "asleep"
+        case .petted: "happy"
+        case .eat: "eating"
+        default: brain.prop != nil ? "playful" : brain.energy < 0.35 ? "sleepy" : brain.energy > 0.75 ? "lively" : "content"
+        }
     }
 
     /// A small sprite that drifts up from the cat's head and fades.
@@ -243,7 +328,8 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         layer.opacity = 0
         let move = CABasicAnimation(keyPath: "position")
         move.fromValue = start
-        move.toValue = CGPoint(x: start.x + brain.facing * drift, y: panel.frame.height - 4)
+        let end = CGPoint(x: start.x + CGFloat(brain.facing * drift), y: panel.frame.height - CGFloat(4))
+        move.toValue = end
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = [0, 1, 1, 0]
         let group = CAAnimationGroup()
@@ -261,24 +347,24 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let bedShape = Canvas(grid: Sprites.bed)
     private func overBed(_ p: CGPoint) -> Bool { Self.bedShape.isDrawn(at: p, in: bedFrame) }
 
-    /// Forgiving while the cat is up and about, exact while it sleeps in the bed.
+    /// Exactly the pixels on screen, whichever way the cat faces.
     private func overCat(_ p: CGPoint) -> Bool {
-        guard !hidden, cat.frame.insetBy(dx: 3, dy: 0).contains(p) else { return false }
-        return !brain.inBed || Sprites.render(brain.pose).isDrawn(at: p, in: cat.frame)
+        guard !hidden, let pose = shownPose, cat.frame.contains(p) else { return false }
+        return Sprites.render(pose).isDrawn(at: p, in: cat.frame, flipped: brain.facing < 0)
     }
 
     private func mouseDown(at p: CGPoint) {
         // An awake cat stands in front of the bed; a sleeping one lies in it.
         if overCat(p), !brain.inBed || !overBed(p) { return pet() }
         guard overBed(p) else { return }
-        bedGrab = (p.x, bedFrame.midX)
+        bedGrab = (mouse: Double(p.x), bed: Double(bedFrame.midX))
         bedDragged = false
     }
 
     private func dragBed(to x: Double) {
         guard let grab = bedGrab, bedDragged || abs(x - grab.mouse) > 3 else { return }
         bedDragged = true
-        UserDefaults.standard.set(grab.bed + x - grab.mouse, forKey: "bedX")
+        UserDefaults.standard.set(grab.bed + x - grab.mouse, forKey: bedKey)
         placeBed()
     }
 
@@ -290,6 +376,8 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func pet() {
         guard brain.pet() else { return }
+        brain.affection = min(1, brain.affection + 0.02)
+        memory.recordPet()
         for i in 0..<3 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.3) { [weak self] in
                 self?.float(Sprites.heart, seconds: 1.2, drift: 3, offset: [0, -22, 5][i])
@@ -312,7 +400,28 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
             item.state = on ? .on : .off
         }
+        func choices<T: CaseIterable & RawRepresentable>(_ title: String, _ type: T.Type, _ current: T, _ action: Selector)
+        where T.RawValue == String {
+            let sub = NSMenu()
+            for c in T.allCases {
+                let item = sub.addItem(withTitle: c.rawValue, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = c.rawValue
+                item.state = c.rawValue == current.rawValue ? .on : .off
+            }
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
+        }
+        func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
+        // Items without an action are greyed out, so these read as a heading.
+        let name = memory.name.isEmpty ? "Your cat" : memory.name
+        menu.addItem(withTitle: hidden ? name : "\(name) · \(mood)", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "\(count(memory.pets, "pet")), \(count(memory.treats, "treat"))", action: nil, keyEquivalent: "")
+        add("Name Your Cat…", #selector(nameCat))
+        menu.addItem(.separator())
         if !hidden {
+            add("Give Treat", #selector(giveTreat))
+            add("Throw Yarn", #selector(throwYarn))
             let resting = brain.state == .nap || brain.headingToBed
             add(resting ? "Wake Up" : "Go to Bed", resting ? #selector(wakeCat) : #selector(sendToBed))
         }
@@ -328,6 +437,8 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.image = NSImage(cgImage: Sprites.image(Pose(kind: .sit), b), size: size)
         }
         menu.addItem(withTitle: "Cat Color", action: nil, keyEquivalent: "").submenu = cats
+        choices("Accessory", Accessory.self, accessory, #selector(chooseAccessory))
+        choices("Bed Color", BedColor.self, bedColor, #selector(chooseBedColor))
         let sizes = NSMenu()
         for option in Size.allCases {
             // An item without an action is greyed out: that size is too tall for this menu bar.
@@ -338,11 +449,63 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = option == shownSize ? .on : .off
         }
         menu.addItem(withTitle: "Size", action: nil, keyEquivalent: "").submenu = sizes
+        if NSScreen.screens.count > 1, NSScreen.screensHaveSeparateSpaces {
+            let displays = NSMenu()
+            for screen in NSScreen.screens {
+                let item = displays.addItem(withTitle: screen.localizedName, action: #selector(chooseDisplay), keyEquivalent: "")
+                item.target = self
+                item.representedObject = Self.uuid(of: screen)
+                item.state = screen == catScreen ? .on : .off
+            }
+            menu.addItem(withTitle: "Display", action: nil, keyEquivalent: "").submenu = displays
+        }
         add("Chase Cursor", #selector(toggleChase), on: chasesCursor)
         add("Show in Full Screen", #selector(toggleFullScreen), on: showInFullScreen)
         add("Launch at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            menu.addItem(withTitle: "Version \(version)", action: nil, keyEquivalent: "")
+        }
+        add("Check for Updates…", #selector(openReleases))
         menu.addItem(withTitle: "Quit Menu Bar Cat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
+    }
+
+    @objc private func giveTreat() {
+        brain.giveTreat()
+        brain.affection = min(1, brain.affection + 0.03)
+        memory.recordTreat()
+    }
+    @objc private func throwYarn() { brain.throwYarn() }
+
+    @objc private func nameCat() {
+        let alert = NSAlert()
+        alert.messageText = "What's your cat called?"
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.stringValue = memory.name
+        field.placeholderString = "Miso"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { memory.name = field.stringValue }
+    }
+
+    /// Opens the browser; the app itself never goes online.
+    @objc private func openReleases() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/thisis-manan/MenuBarCat/releases/latest")!)
+    }
+
+    @objc private func chooseAccessory(_ item: NSMenuItem) {
+        if let a = (item.representedObject as? String).flatMap(Accessory.init) { accessory = a }
+    }
+    @objc private func chooseBedColor(_ item: NSMenuItem) {
+        if let c = (item.representedObject as? String).flatMap(BedColor.init) { bedColor = c }
+    }
+    @objc private func chooseDisplay(_ item: NSMenuItem) {
+        UserDefaults.standard.set(item.representedObject as? String, forKey: "display")
+        nextBarCheck = 0
+        layoutOnScreen()
     }
 
     @objc private func sendToBed() { brain.goToBed() }

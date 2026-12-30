@@ -3,21 +3,23 @@
 # With --release it runs on Apple silicon and Intel, and is also zipped for sharing.
 set -e
 cd "$(dirname "$0")"
+version=$(<VERSION)
+flags=(${=SWIFT_FLAGS})   # extra options for swift build; Homebrew passes --disable-sandbox
 if [[ "$1" == --release ]]; then archs=(arm64 x86_64); else archs=($(uname -m)); fi
 bins=() jobs=()
 for a in $archs; do   # each has its own scratch folder, so they can build side by side
-  swift build -c release --triple $a-apple-macosx14.0 --scratch-path .build/$a & jobs+=($!)
+  swift build $flags -c release --triple $a-apple-macosx14.0 --scratch-path .build/$a & jobs+=($!)
 done
 for j in $jobs; do wait $j; done
 for a in $archs; do
-  bins+=("$(swift build -c release --triple $a-apple-macosx14.0 --scratch-path .build/$a --show-bin-path)/MenuBarCat")
+  bins+=("$(swift build $flags -c release --triple $a-apple-macosx14.0 --scratch-path .build/$a --show-bin-path)/MenuBarCat")
 done
 app=build/MenuBarCat.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create $bins -output "$app/Contents/MacOS/MenuBarCat"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
-cat > "$app/Contents/Info.plist" <<'P'
+cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -26,8 +28,8 @@ cat > "$app/Contents/Info.plist" <<'P'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleName</key><string>MenuBarCat</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
