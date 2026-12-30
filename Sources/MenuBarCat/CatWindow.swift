@@ -328,7 +328,8 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         layer.opacity = 0
         let move = CABasicAnimation(keyPath: "position")
         move.fromValue = start
-        move.toValue = CGPoint(x: start.x + brain.facing * drift, y: panel.frame.height - 4)
+        let end = CGPoint(x: start.x + CGFloat(brain.facing * drift), y: panel.frame.height - CGFloat(4))
+        move.toValue = end
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = [0, 1, 1, 0]
         let group = CAAnimationGroup()
@@ -356,7 +357,7 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // An awake cat stands in front of the bed; a sleeping one lies in it.
         if overCat(p), !brain.inBed || !overBed(p) { return pet() }
         guard overBed(p) else { return }
-        bedGrab = (p.x, bedFrame.midX)
+        bedGrab = (mouse: Double(p.x), bed: Double(bedFrame.midX))
         bedDragged = false
     }
 
