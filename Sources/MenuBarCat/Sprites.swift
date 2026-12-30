@@ -275,9 +275,10 @@ struct Canvas {
         stamp(grid, 0, 0)
     }
 
-    /// Whether a drawn pixel is under `p` when this is shown, unflipped, in `frame` (y pointing up).
-    func isDrawn(at p: CGPoint, in frame: CGRect) -> Bool {
-        let x = Int(((p.x - frame.minX) / frame.width * Double(width)).rounded(.down))
+    /// Whether a drawn pixel is under `p` when this is shown in `frame` (y pointing up), mirrored if `flipped`.
+    func isDrawn(at p: CGPoint, in frame: CGRect, flipped: Bool = false) -> Bool {
+        let fromLeft = flipped ? frame.maxX - p.x : p.x - frame.minX
+        let x = Int((fromLeft / frame.width * Double(width)).rounded(.down))
         let y = Int(((frame.maxY - p.y) / frame.height * Double(height)).rounded(.down))
         return x >= 0 && y >= 0 && x < width && y < height && px[y * width + x] != "."
     }

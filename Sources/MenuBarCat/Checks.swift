@@ -29,6 +29,17 @@ func runSelfCheck() -> Never {
         check(!hit(frame.minX + 0.2, frame.maxY - 0.2), "clickable at the bed's cut-off corner")
     }
 
+    // So is the cat, pixel for pixel, facing either way.
+    for kind in [Pose.Kind.stand, .sit, .groom, .stretch, .nap, .crouch, .leap, .eat] {
+        let shape = Sprites.render(Pose(kind: kind)), frame = CGRect(x: 50, y: 2, width: 45, height: 30)
+        for i in 0..<(shape.width * shape.height) {
+            let col = i % shape.width, y = frame.maxY - (Double(i / shape.width) + 0.5) * 1.5, across = (Double(col) + 0.5) * 1.5
+            let drawn = shape.px[i] != "."
+            check(shape.isDrawn(at: CGPoint(x: frame.minX + across, y: y), in: frame) == drawn, "\(kind) clickable in the wrong place")
+            check(shape.isDrawn(at: CGPoint(x: frame.maxX - across, y: y), in: frame, flipped: true) == drawn, "\(kind) clickable in the wrong place facing left")
+        }
+    }
+
     // Eight independent four-hour lives, run in parallel.
     let tracks = [Track(width: 1470, notch: 642...828, scale: 1.5), Track(width: 1920, notch: nil)]
     var time: [CatBrain.State: Double] = [:]

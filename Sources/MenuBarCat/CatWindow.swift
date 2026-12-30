@@ -347,10 +347,10 @@ final class CatController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let bedShape = Canvas(grid: Sprites.bed)
     private func overBed(_ p: CGPoint) -> Bool { Self.bedShape.isDrawn(at: p, in: bedFrame) }
 
-    /// Forgiving while the cat is up and about, exact while it sleeps in the bed.
+    /// Exactly the pixels on screen, whichever way the cat faces.
     private func overCat(_ p: CGPoint) -> Bool {
-        guard !hidden, cat.frame.insetBy(dx: 3, dy: 0).contains(p) else { return false }
-        return !brain.inBed || Sprites.render(brain.pose).isDrawn(at: p, in: cat.frame)
+        guard !hidden, let pose = shownPose, cat.frame.contains(p) else { return false }
+        return Sprites.render(pose).isDrawn(at: p, in: cat.frame, flipped: brain.facing < 0)
     }
 
     private func mouseDown(at p: CGPoint) {
