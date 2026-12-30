@@ -3,8 +3,7 @@ class Menubarcat < Formula
   desc "Tiny pixel cat that lives in the menu bar"
   homepage "https://github.com/thisis-manan/MenuBarCat"
   url "https://github.com/thisis-manan/MenuBarCat/archive/refs/tags/v1.1.tar.gz"
-  # Filled in after tagging: the release workflow prints it in its summary.
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "b13bb633dbd3987df96105086c497929adb44f6556628923663c6c5dd54a9dc8"
   license "MIT"
   head "https://github.com/thisis-manan/MenuBarCat.git", branch: "main"
 
