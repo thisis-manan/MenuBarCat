@@ -3,7 +3,7 @@ import Foundation
 
 /// Everything that determines one drawn frame. Hashable so finished images can be cached.
 struct Pose: Hashable {
-    enum Kind { case stand, sit, groom, stretch, nap, crouch, leap }
+    enum Kind { case stand, sit, groom, stretch, nap, crouch, leap, eat }
     enum Eyes { case open, closed, happy }
     var kind = Kind.stand
     var step = 0        // leg cycle position, 0..<Sprites.steps
@@ -12,7 +12,8 @@ struct Pose: Hashable {
     var eyes = Eyes.open
     var gaze = 0        // -1...1, relative to the way the cat faces
     var earTwitch = false
-    var alt = false     // second frame for breathing, licking and wiggling
+    var alt = false     // second frame for breathing, licking, chewing and wiggling
+    var accessory = Accessory.none
 }
 
 /// The cat is composed from small text grids plus code-drawn legs and tail. It faces right.
@@ -22,7 +23,7 @@ enum Sprites {
     // Grid letters are roles, coloured by `Breed`:
     // K outline, O coat, S stripe, D shaded coat, W belly, E eye, P pink, A ear, N mask, M muzzle,
     // L leg, Q paw, T tail, U tail tip, C and B calico patches; H, X and Z are for
-    // hearts and Zs; R, V and Y for the bed.
+    // hearts and Zs; R, V and Y for the bed; F, G and J for accessories; I for the treat.
 
     static let head = [
         ".K.......K.",
@@ -91,8 +92,32 @@ enum Sprites {
     static let bedFront = Array(bed.suffix(5))
     static let zed = ["ZZZZ", "..Z.", ".Z..", "ZZZZ"]
 
+    static let treat = [
+        "..KKKK.KK",
+        ".KIIIIKIK",
+        "KIEIIIIIK",
+        ".KIIIIKIK",
+        "..KKKK.KK",
+    ]
+    static let yarn = [
+        "..KKKK..",
+        ".KJZJJK.",
+        "KJZJJZJK",
+        "KZJJZJJK",
+        "KJJZJJZK",
+        "KJZJJZJK",
+        ".KZJJJK.",
+        "..KKKK..",
+    ]
+
     static var allGrids: [String: [String]] {
-        ["head": head, "body": body, "sitting": sitting, "curled": curled, "heart": heart, "zed": zed, "bed": bed]
+        var all = ["head": head, "body": body, "sitting": sitting, "curled": curled, "heart": heart, "zed": zed, "bed": bed,
+                   "treat": treat, "yarn": yarn]
+        for a in Accessory.allCases where a != .none {
+            all[a.rawValue] = a.grid
+            if !a.sideGrid.isEmpty { all[a.rawValue + " (side)"] = a.sideGrid }
+        }
+        return all
     }
 
     private struct Key: Hashable { let pose: Pose, breed: Breed, detail: Int }
@@ -102,15 +127,13 @@ enum Sprites {
     static func image(_ pose: Pose, _ breed: Breed, detail: Int = 1) -> CGImage {
         let key = Key(pose: pose, breed: breed, detail: detail)
         if let hit = cache[key] { return hit }
-        let made = render(pose).cgImage(breed, detail: detail)
+        let made = render(pose).cgImage(detail: detail, color: breed.color)
         cache[key] = made
         return made
     }
 
-    static func image(grid: [String], detail: Int = 1) -> CGImage {
-        var c = Canvas(width: grid[0].count, height: grid.count)
-        c.stamp(grid, 0, 0)
-        return c.cgImage(.orange, detail: detail)
+    static func image(grid: [String], detail: Int = 1, bed: BedColor = .teal) -> CGImage {
+        Canvas(grid: grid).cgImage(detail: detail) { bed.color($0) ?? Breed.orange.color($0) }
     }
 
     // MARK: Composition
@@ -131,6 +154,11 @@ enum Sprites {
             drawLegs(&c, p, top: 16, bodyX: 5)
             c.stamp(body, 5 - wiggle, 11)
             drawHead(&c, p, 16, 8)
+        case .eat:
+            drawTail(&c, [(6, 11), (5, 10), (4, 9), (3, 8), (3, 7), (3, 6), (3, 5), (4, 4)], sway: p.tail)
+            drawLegs(&c, p, top: 13, bodyX: 5)
+            c.stamp(body, 5, 8)
+            drawHead(&c, p, 16, p.alt ? 9 : 8)
         case .leap:
             drawTail(&c, [(6, 10), (5, 10), (4, 9), (3, 9), (2, 8), (1, 8)], sway: 0)
             c.leg(x: 7, top: 12, bottom: 16, dx: -4, fill: "L")
@@ -172,6 +200,14 @@ enum Sprites {
     }
 
     private static func drawHead(_ c: inout Canvas, _ p: Pose, _ x: Int, _ y: Int) {
+        // Bow ties and bandanas go behind the head, against the neck.
+        if p.accessory != .collar, let row = p.accessory.grid.first {
+            switch p.kind {
+            case .nap, .crouch, .stretch, .eat: c.stamp(p.accessory.sideGrid, x - 3, y + 4)
+            case .sit, .groom: c.stamp(p.accessory.grid, x + 5 - row.count / 2, y + 9)
+            case .stand, .leap: c.stamp(p.accessory.grid, x + 2 - row.count / 2, y + 9)
+            }
+        }
         c.stamp(head, x, y)
         if p.earTwitch {
             c.set(x + 1, y, ".")
@@ -187,6 +223,7 @@ enum Sprites {
                 c.set(ex, y + 5, "E"); c.set(ex - 1, y + 6, "E"); c.set(ex + 1, y + 6, "E")
             }
         }
+        if p.accessory == .collar { c.stamp(p.accessory.grid, x + 2, y + 9) }
     }
 
     private static func drawTail(_ c: inout Canvas, _ path: [(Int, Int)], sway: Int) {
@@ -273,11 +310,11 @@ struct Canvas {
         for q in pixels.suffix(2) { set(q.0, q.1, "Q") }
     }
 
-    func cgImage(_ breed: Breed, detail: Int) -> CGImage {
+    func cgImage(detail: Int, color: (Character) -> UInt32?) -> CGImage {
         let width = self.width * detail, height = self.height * detail
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         for i in 0..<(width * height) {
-            guard let rgb = breed.color(px[i / width / detail * self.width + i % width / detail]) else { continue }
+            guard let rgb = color(px[i / width / detail * self.width + i % width / detail]) else { continue }
             bytes[i * 4] = UInt8(rgb >> 16 & 255)
             bytes[i * 4 + 1] = UInt8(rgb >> 8 & 255)
             bytes[i * 4 + 2] = UInt8(rgb & 255)
